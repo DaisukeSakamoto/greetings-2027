@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bloom for you — バラの花束</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #090509;
+      color: #fff;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100dvh; touch-action: manipulation; }
+    header {
+      position: fixed;
+      top: max(18px, env(safe-area-inset-top));
+      width: 100%;
+      text-align: center;
+      pointer-events: none;
+    }
+    header p { margin: 0; color: #deadc0; font-size: 10px; letter-spacing: .35em; }
+    h1 { margin: 7px 0 0; font: 400 clamp(24px, 5vw, 42px) Georgia, serif; letter-spacing: .04em; }
+    footer {
+      position: fixed;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      width: 100%;
+      text-align: center;
+    }
+    button {
+      padding: 10px 20px;
+      border: 1px solid #a76277;
+      border-radius: 99px;
+      background: #27141ede;
+      color: #f9dce5;
+      font: 12px system-ui, sans-serif;
+      letter-spacing: .08em;
+      cursor: pointer;
+    }
+    button:active { transform: scale(.97); }
+    footer p { margin: 9px 0 0; color: #b88c9a; font-size: 10px; letter-spacing: .1em; }
+  </style>
+</head>
+<body>
+  <canvas id="scene" aria-label="バラの花びらが一枚ずつ開く花束のアニメーション"></canvas>
+  <header>
+    <p>A LITTLE SOMETHING FOR YOU</p>
+    <h1>Bloom for you</h1>
+  </header>
+  <footer>
+    <button id="replay" type="button">もう一度咲かせる ↻</button>
+    <p>画面をタップすると、きらめきが広がります</p>
+  </footer>
+
+  <script>
+    'use strict';
+
+    // 調整しやすい設定。時間は秒、色は HSL の色相（0〜360）です。
+    const SETTINGS = {
+      petalDelay: 0.095,       // 隣の花びらが開き始める間隔
+      petalDuration: 1.15,     // 花びら一枚が開く時間
+      flowerDelay: 0.22,       // 隣のバラが咲き始める間隔
+      background: '#080509'
+    };
+
+    const canvas = document.querySelector('#scene');
+    const ctx = canvas.getContext('2d');
+    const replayButton = document.querySelector('#replay');
+    const TAU = Math.PI * 2;
+    let width = 0;
+    let height = 0;
+    let startedAt = performance.now();
+    let sparks = [];
+
+    // 画像に合わせ、奥の花から手前の花へ描画します。
+    // x, y, 半径, 色相, 開花順
+    const flowers = [
+      [-126, -190, 55, 354, 0], [0, -230, 58, 345, 1], [126, -188, 55, 322, 2],
+      [-205, -75, 54, 344, 3], [-125, -69, 59, 10, 4], [130, -69, 59, 346, 5],
+      [207, -76, 54, 2, 6], [-200, 48, 55, 320, 7], [207, 49, 54, 345, 8],
+      [-83, 100, 59, 1, 9], [125, 100, 59, 9, 10],
+      [0, -105, 73, 345, 11], [3, 29, 75, 343, 12]
+    ];
+
+    const stars = Array.from({ length: 85 }, () => ({
+      x: Math.random(), y: Math.random(), radius: .25 + Math.random(), phase: Math.random() * TAU
+    }));
+
+    function resizeCanvas() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+
+    function clamp(value) { return Math.max(0, Math.min(1, value)); }
+    function ease(value) {
+      const t = clamp(value);
+      return t * t * (3 - 2 * t);
+    }
+
+    function drawBackground(time) {
+      const glow = ctx.createRadialGradient(width / 2, height * .38, 0, width / 2, height * .4, Math.max(width, height) * .67);
+      glow.addColorStop(0, '#280b1c');
+      glow.addColorStop(.5, '#100710');
+      glow.addColorStop(1, SETTINGS.background);
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, width, height);
+      for (const star of stars) {
+        ctx.globalAlpha = .18 + .38 * (.5 + .5 * Math.sin(time * .001 + star.phase));
+        ctx.fillStyle = '#ffe3ec';
+        ctx.beginPath();
+        ctx.arc(star.x * width, star.y * height, star.radius, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 茎、葉、ラッピングは花より奥に描画します。
+    function drawLeaf(x, y, angle, size) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      const gradient = ctx.createLinearGradient(0, 0, size, -size);
+      gradient.addColorStop(0, '#102d25');
+      gradient.addColorStop(.5, '#307d58');
+      gradient.addColorStop(1, '#153b2e');
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(size * .03, -size * .58, size * .45, -size * .95, size, -size);
+      ctx.bezierCurveTo(size * .92, -size * .55, size * .55, -.08 * size, 0, 0);
+      ctx.fillStyle = gradient;
+      ctx.fill();
+      ctx.strokeStyle = '#518b6b';
+      ctx.lineWidth = .8;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(size * .86, -size * .87);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawStemsAndWrapping() {
+      for (const [x, y] of flowers) {
+        ctx.beginPath();
+        ctx.moveTo(x, y + 20);
+        ctx.quadraticCurveTo(x * .65, 180, 0, 405);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#397453';
+        ctx.stroke();
+      }
+      for (let i = 0; i < 12; i++) {
+        const side = i % 2 ? 1 : -1;
+        drawLeaf(side * (22 + i * 8), 260 - i * 17, side === 1 ? 0 : Math.PI / 2, 82 + i * 4);
+      }
+      ctx.strokeStyle = 'rgba(214, 185, 199, .23)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 9; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, 290);
+        ctx.quadraticCurveTo(-300 - i * 5, 178, -260 + i * 3, 10);
+        ctx.moveTo(0, 290);
+        ctx.quadraticCurveTo(300 + i * 5, 178, 260 - i * 3, 10);
+        ctx.stroke();
+      }
+    }
+
+    // 一枚の花びら。暗い根元、明るい縁、折り返しと葉脈で立体感を出します。
+    function drawPetal(radius, hue, light, opening, index) {
+      const spread = ease(opening);
+      const length = radius * (.45 + .55 * spread);
+      const halfWidth = radius * (.25 + .22 * spread);
+      const wobble = Math.sin(index * 2.4) * radius * .035;
+      const gradient = ctx.createLinearGradient(0, 0, 0, -length);
+      gradient.addColorStop(0, `hsl(${hue} 58% ${Math.max(10, light - 22)}%)`);
+      gradient.addColorStop(.40, `hsl(${hue} 62% ${light - 7}%)`);
+      gradient.addColorStop(.84, `hsl(${hue} 73% ${light + 4}%)`);
+      gradient.addColorStop(1, `hsl(${hue} 75% ${light + 16}%)`);
+      ctx.beginPath();
+      ctx.moveTo(0, radius * .08);
+      ctx.bezierCurveTo(-halfWidth * .65, -length * .08, -halfWidth * 1.2, -length * .48, -halfWidth * .9, -length * .79);
+      ctx.bezierCurveTo(-halfWidth * .76, -length * 1.02, -halfWidth * .28, -length * 1.04, wobble, -length * .95);
+      ctx.bezierCurveTo(halfWidth * .35, -length * 1.06, halfWidth * .83, -length * 1.01, halfWidth * .93, -length * .77);
+      ctx.bezierCurveTo(halfWidth * 1.12, -length * .44, halfWidth * .60, -length * .08, 0, radius * .08);
+      ctx.closePath();
+      ctx.fillStyle = gradient;
+      ctx.fill();
+      ctx.strokeStyle = `hsla(${hue}, 88%, 80%, .40)`;
+      ctx.lineWidth = radius * .012;
+      ctx.stroke();
+
+      // 縁の折り返しと、細い筋を重ねます。
+      ctx.beginPath();
+      ctx.moveTo(-halfWidth * .83, -length * .77);
+      ctx.quadraticCurveTo(-halfWidth * .47, -length * .89, wobble, -length * .89);
+      ctx.quadraticCurveTo(halfWidth * .52, -length * .91, halfWidth * .86, -length * .75);
+      ctx.strokeStyle = `hsla(${hue}, 95%, 83%, .35)`;
+      ctx.lineWidth = radius * .022;
+      ctx.stroke();
+      ctx.lineWidth = radius * .006;
+      ctx.strokeStyle = `hsla(${hue}, 92%, 90%, .12)`;
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, -length * .12);
+        ctx.quadraticCurveTo(i * halfWidth * .13, -length * .48, i * halfWidth * .28, -length * .82);
+        ctx.stroke();
+      }
+    }
+
+    // 描画は外側から内側。開く順番は内側から外側へ一枚ずつ進めます。
+    function drawRose(x, y, radius, hue, flowerAge, time, flowerIndex) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(.018 * Math.sin(time * .00065 + flowerIndex));
+      ctx.scale(1, .91);
+      const halo = ctx.createRadialGradient(0, 0, radius * .1, 0, 0, radius * 1.5);
+      halo.addColorStop(0, `hsla(${hue}, 90%, 39%, .18)`);
+      halo.addColorStop(1, 'transparent');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 1.5, 0, TAU);
+      ctx.fill();
+
+      // 花びらは常に見える蕾から、角度・位置・大きさを変えながら開きます。
+      const rings = [
+        { count: 9, size: 1.03, offset: .33, light: 35, start: 22 },
+        { count: 8, size: .81, offset: .30, light: 37, start: 14 },
+        { count: 7, size: .62, offset: .23, light: 39, start: 7 },
+        { count: 6, size: .43, offset: .15, light: 41, start: 1 }
+      ];
+      for (let layer = 0; layer < rings.length; layer++) {
+        const ring = rings[layer];
+        for (let i = 0; i < ring.count; i++) {
+          const angle = i * TAU / ring.count + layer * .41 + flowerIndex * .1;
+          const delay = (ring.start + i) * SETTINGS.petalDelay;
+          const opening = ease((flowerAge - delay) / SETTINGS.petalDuration);
+          const distance = radius * ring.offset * (.20 + .80 * opening);
+          ctx.save();
+          ctx.rotate(angle);
+          ctx.translate(0, -distance);
+          ctx.rotate(.08 * (1 - opening));
+          drawPetal(radius * ring.size, hue, ring.light + Math.sin(i * 4 + layer) * 2, opening, i + layer * 10);
+          ctx.restore();
+        }
+      }
+      // 小さな中心部で、巻き込まれた花びらを表現します。
+      ctx.fillStyle = `hsl(${hue} 58% 20%)`;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * .12, 0, TAU);
+      ctx.fill();
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate(i * TAU / 4 + .45);
+        ctx.translate(0, -radius * .035);
+        drawPetal(radius * .22, hue, 39, 1, i);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    function drawRibbon() {
+      ctx.strokeStyle = '#d8c6ad';
+      ctx.lineWidth = 17;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 302);
+      ctx.bezierCurveTo(-135, 210, -155, 330, -55, 320);
+      ctx.lineTo(0, 302);
+      ctx.bezierCurveTo(135, 210, 155, 330, 55, 320);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(-8, 310);
+      ctx.quadraticCurveTo(-20, 390, -62, 455);
+      ctx.moveTo(8, 310);
+      ctx.quadraticCurveTo(20, 390, 62, 455);
+      ctx.stroke();
+      ctx.fillStyle = '#fa7b9c';
+      ctx.beginPath();
+      ctx.moveTo(0, 320);
+      ctx.bezierCurveTo(-45, 292, -7, 274, 0, 293);
+      ctx.bezierCurveTo(7, 274, 45, 292, 0, 320);
+      ctx.fill();
+      ctx.strokeStyle = '#ebd4c9';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(8, 310);
+      ctx.lineTo(100, 360);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(100, 360);
+      ctx.rotate(.13);
+      ctx.fillStyle = '#35101f';
+      ctx.strokeStyle = '#ead3cc';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.rect(0, -12, 100, 38);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f5e8df';
+      ctx.font = 'italic 19px Georgia';
+      ctx.fillText('for you', 15, 13);
+      ctx.restore();
+    }
+
+    function drawSparks(time) {
+      sparks = sparks.filter(spark => time - spark.birth < 1400);
+      for (const spark of sparks) {
+        const age = (time - spark.birth) / 1400;
+        ctx.globalAlpha = 1 - age;
+        ctx.fillStyle = spark.color;
+        ctx.beginPath();
+        ctx.arc(spark.x + spark.vx * age, spark.y + spark.vy * age + 30 * age * age, 2 * (1 - age) + .3, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function render(time) {
+      drawBackground(time);
+      const scale = Math.min(width / 560, height / 850);
+      const elapsed = (time - startedAt) / 1000;
+      ctx.save();
+      ctx.translate(width / 2, height * .48);
+      ctx.scale(scale, scale);
+      drawStemsAndWrapping();
+      flowers.forEach(([x, y, radius, hue, order], index) => {
+        drawRose(x, y, radius, hue, elapsed - order * SETTINGS.flowerDelay, time, index);
+      });
+      drawRibbon();
+      ctx.restore();
+      drawSparks(time);
+      requestAnimationFrame(render);
+    }
+
+    canvas.addEventListener('pointerdown', event => {
+      const colors = ['#ffc7da', '#ffe6b6', '#fb789d'];
+      for (let i = 0; i < 24; i++) {
+        const angle = Math.random() * TAU;
+        const speed = 25 + Math.random() * 80;
+        sparks.push({
+          x: event.clientX, y: event.clientY,
+          vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+          birth: performance.now(), color: colors[i % colors.length]
+        });
+      }
+    });
+    replayButton.addEventListener('click', () => { startedAt = performance.now(); });
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
